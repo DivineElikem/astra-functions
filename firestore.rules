@@ -1,9 +1,52 @@
 rules_version = '2';
 
+// Money only moves through the Cloud Functions (Admin SDK), which bypass these
+// rules. Clients can read their own data and edit their own profile, but they
+// can never change a wallet balance or write transaction records.
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    match /profiles/{uid} {
+      allow read: if isOwner(uid);
+      // A new profile starts with an empty wallet.
+      allow create: if isOwner(uid)
+        && (!('walletBalance' in request.resource.data)
+            || request.resource.data.walletBalance == 0);
+      // Users may edit their own profile, except the balance.
+      allow update: if isOwner(uid)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['walletBalance']);
+      allow delete: if false;
+    }
+
+    // Queries must filter on sender_id == uid or recipient_id == uid.
+    match /transactions/{id} {
+      allow read: if signedIn()
+        && (resource.data.sender_id == request.auth.uid
+            || resource.data.recipient_id == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Queries must filter on userId == uid.
+    match /deposits/{id} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /withdrawals/{id} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Everything else is closed.
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }
